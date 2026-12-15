@@ -6,39 +6,66 @@ core described in `AGENT.md`. All new code for the research program lives here
 `tools/fault_plotsv4/`, `tools/sysloggerv2/`, …) is prior work to **repurpose
 into `src/`**, not to extend in place.
 
+## Architecture: C core + Python analysis
+
+The program splits along the GPU boundary:
+
+- **`core/` — the C library** (the drop-in piece). This is what CUDA apps link
+  against. It consults the placement config at allocation time and applies the
+  placement using the `accpol.h` mechanisms (`cudaMemAdvise` / `cudaMalloc` /
+  `cudaMemPrefetchAsync`). The *pure* parts — the flag alphabet, policy-string
+  validation, and (later) the config-file schema read/write — build and test
+  **without CUDA or a GPU**; the CUDA-backed placement wrappers are kept in a
+  separate build target so the pure core stays hardware-free.
+
+- **`analysis/` — the Python offline tooling** (see `analysis/README.md`). The
+  HELM classifier and the descent search run offline, consume the metrics CSVs,
+  and **emit a config file that the C core reads**. These do not run inside the
+  target application and have no reason to be C; they repurpose the existing
+  Python in `tools/fault_plotsv4/main.py` (Step 2) and the descent work
+  (Step 3).
+
+The **config file is the contract between the two halves**: Python writes it,
+the C core reads it. Defining that one schema is Step 1 (`TODO.md`).
+
 ## Layout
 
 ```
 src/
-  README.md            this file
-  helm/                the library package (pure logic + glue, kept separate)
-    __init__.py
-    policy.py          placement-policy flag alphabet + policy-string parsing
-                       (pure, GPU-free, testable)
-  tests/               GPU-free unit/smoke tests
-    __init__.py
-    test_policy.py
+  README.md               this file
+  core/                   the C drop-in library
+    Makefile              make / make test / make clean (GPU-free)
+    include/helm/
+      policy.h            placement-policy flag alphabet + validation (C API)
+    src/
+      policy.c            implementation (pure C, no CUDA)
+    tests/
+      test_policy.c       GPU-free unit tests
+    build/                (ignored) compiled objects, libhelm.a, test binaries
+  analysis/               Python offline tooling (classifier/descent); Steps 2–3
+    README.md
 ```
 
-As more of the program lands, expected modules (see `TODO.md`):
+Expected to land as the program proceeds (`TODO.md`):
 
-- `helm/config.py` — the one config-file schema (per-allocation / per-kernel
-  placement, mode that produced it, machine/driver it is valid for). Step 1.
-- `helm/classify.py` — the pretrained decision path, repurposed from
-  `tools/fault_plotsv4/main.py`. Step 2.
-- `helm/descent.py` — descent search over the configuration space. Step 3.
-- hardware/SLURM glue (driver reload, syslogger capture, run orchestration)
-  kept **separate** from the pure logic above so the pure parts import and test
-  without a GPU (`AGENT.md` §6).
+- `core/include/helm/config.h` + `core/src/config.c` — the one config-file
+  schema (per-allocation / per-kernel placement, mode that produced it,
+  machine/driver it is valid for). Pure read/write/validate. **Step 1.**
+- `core/src/placement.cu` (or a CUDA-guarded `.c`) — the allocation wrappers
+  that apply a policy at runtime, repurposed from
+  `benchmarks/strategied/common/accpol.h`. CUDA-backed; separate build target.
+  **Step 1.**
+- `analysis/` — the repurposed classifier and descent search. **Steps 2–3.**
 
 ## Design rules (from `AGENT.md`)
 
-- **Pure logic separated from hardware glue.** Classifier, descent search,
-  config parsing and metric math must be importable and testable without a GPU,
-  root, or SLURM.
-- **One config schema.** Once `helm/config.py` lands it is the single source of
-  truth for placement; migrate callers to read it instead of growing new
-  flag-string conventions.
+- **Pure logic separated from hardware glue.** The flag/policy/config/metric
+  logic must build and test without a GPU, root, or SLURM. In C that means the
+  non-CUDA sources compile with a plain `cc`; CUDA sources live behind their own
+  target.
+- **One config schema.** Once the config lands it is the single source of truth
+  for placement; migrate callers to read it instead of growing new flag-string
+  conventions.
 - **Reuse before building** (`AGENT.md` §2.2): check the older trees first,
   bring the logic in here, and retire what it supersedes (noted in `TODO.md`).
 
@@ -46,7 +73,7 @@ As more of the program lands, expected modules (see `TODO.md`):
 
 A placement is one character per managed allocation, in allocation order. The
 authoritative set of mechanisms is `benchmarks/strategied/common/accpol.h`
-(the runtime path). `helm/policy.py` mirrors it:
+(the runtime path). `core/include/helm/policy.h` mirrors it:
 
 | flag | meaning | mechanism |
 |------|---------|-----------|
@@ -59,13 +86,14 @@ authoritative set of mechanisms is `benchmarks/strategied/common/accpol.h`
 
 > **Note:** `AGENT.md` §3 lists only `m/h/d/a`. The runtime (`accpol.h`) also
 > implements `s` and `x` (both need the `-r <perc>` memory-pressure fraction),
-> while `apply_strat.sh` currently injects only `m/d/a/h`. `helm/policy.py`
-> treats `m/h/d/a` as the **core** flags and `s/x` as **split** flags that
-> require a split fraction; see the module docstring.
+> while `apply_strat.sh` currently injects only `m/d/a/h`. `policy.h` treats
+> `m/h/d/a` as core flags and `s/x` as split flags (`allow_split`); see its
+> header comment.
 
-## Running the tests (no GPU needed)
+## Building and testing the core (no GPU needed)
 
 ```bash
-python -m pytest src/tests            # if pytest is installed
-python src/tests/test_policy.py       # stdlib-only fallback
+make -C src/core test     # build libhelm.a + run the GPU-free unit tests
+make -C src/core          # just build the static library
+make -C src/core clean
 ```

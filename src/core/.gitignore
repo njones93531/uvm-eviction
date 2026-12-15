@@ -1,0 +1,2 @@
+# Build artifacts for the C core (objects, static lib, test binaries).
+build/

@@ -32,7 +32,14 @@ Do the consolidation opportunistically alongside other work; don't fork new
 
 - [x] Create the `src/` directory with an initial module layout and a short
   README describing where library code, config format, and tests live.
-  _(2026-12-15: done — see `src/README.md`, package `src/helm/`, tests `src/tests/`.)_
+  _(2026-12-15: done. **Architecture decided with the user: C core + Python
+  analysis.** `src/core/` is the C drop-in library apps link against (built on
+  `accpol.h` semantics); `src/analysis/` is Python offline tooling (classifier,
+  descent) that emits a config the C core reads. The config file is the contract
+  between the halves. See `src/README.md`. First module landed:
+  `src/core/include/helm/policy.h` + `src/core/src/policy.c` (flag alphabet +
+  policy-string validation, pure C, no CUDA) with `src/core/tests/test_policy.c`
+  (40 checks). Build/test GPU-free: `make -C src/core test`.)_
 - [ ] Make configuration a single source of truth in `src/`; replace the
   hardcoded `ROOT="/uvm-eviction"` (in `benchmarks/scriptsv4/config.py`) with
   repo-relative / env resolution as logic moves into `src/`.
@@ -47,20 +54,22 @@ Do the consolidation opportunistically alongside other work; don't fork new
     `tools/fault_plots`, `fault_plotsv2`, `fault_plotsv3`, **`fault_plotsv4`
     (current)**; `tools/syslogger`, **`sysloggerv2` (current)**;
     `benchmarks/scripts`, `scriptsv3`, **`scriptsv4` (current)**. The v1..v3
-    copies are superseded; treat them as read-only reference. Repurpose targets:
-    `fault_plotsv4/main.py` → `src/helm/classify.py` (Step 2);
-    `scriptsv4/{auto_logs.py,auto_run.sbatch,apply_strat.sh,config.py}` →
-    `src/` run/glue + config (Steps 0–1). Not yet done: formally marking the old
-    dirs deprecated (e.g. a DEPRECATED note in each) — left for a later step so
-    this commit stays small.
+    copies are superseded; treat them as read-only reference. Repurpose targets
+    (mind the C/Python split): `fault_plotsv4/main.py` → `src/analysis/`
+    (Python, Step 2); `accpol.h` → `src/core/` CUDA placement wrappers
+    (C, Step 1); `scriptsv4/{auto_logs.py,auto_run.sbatch,apply_strat.sh,
+    config.py}` → run/glue + config (Steps 0–1). Not yet done: formally marking
+    the old dirs deprecated (e.g. a DEPRECATED note in each) — left for a later
+    step so this commit stays small.
 - [~] As logic moves into `src/`, split pure functions (classifier, metric math,
   policy-string parsing) out of the hardware/SLURM glue so they're importable and
   testable without a GPU.
-  - Handoff (2026-12-15): **policy-string parsing done** → `src/helm/policy.py`
-    (pure, GPU-free; 12 tests in `src/tests/test_policy.py`). Still to pull in:
-    the classifier + metric math from `fault_plotsv4/main.py` (Step 2) and the
-    metric CSV parsing in `tools/fault_plotsv4/parse_metrics_relative.py` /
-    `tools/fault_plotsv3/*`.
+  - Handoff (2026-12-15): **policy-string validation done** → C core at
+    `src/core/include/helm/policy.h` + `src/core/src/policy.c` (pure C, no CUDA;
+    40 checks in `src/core/tests/test_policy.c`, run `make -C src/core test`).
+    Still to pull in: the classifier + metric math from `fault_plotsv4/main.py`
+    → `src/analysis/` (Python, Step 2), and the metric CSV parsing in
+    `tools/fault_plotsv4/parse_metrics_relative.py`.
 
 ## Step 1 — HELM as a library (the drop-in core)
 
@@ -71,8 +80,9 @@ Do the consolidation opportunistically alongside other work; don't fork new
     runtime `benchmarks/strategied/common/accpol.h` also implements **`s`**
     (split host/device) and **`x`** (split, no prefetch); both need a runtime
     split fraction (`-r <perc>`). `apply_strat.sh` injects only `m/d/a/h`.
-    `src/helm/policy.py` already captures this (`CORE_FLAGS={m,h,d,a}`,
-    `SPLIT_FLAGS={s,x}`) — the config schema should build on `helm.policy`
+    The C core `src/core/include/helm/policy.h` already captures this
+    (`helm_policy_flag_is_valid` with `allow_split`, `helm_policy_flag_is_split`)
+    — the config schema (also C, in `src/core/`) should build on `policy.h`
     rather than re-listing flags. Decide whether the schema stores a `perc` for
     `s`/`x`.
 - [ ] Allocation wrappers that consult the config at allocation time and fall
@@ -151,6 +161,13 @@ Do the consolidation opportunistically alongside other work; don't fork new
   `./spmm_csr` / `spmm_csr_explicit.c`, and drop the `voltron`-specific
   `~/venvs/uvm` path. Both are `[needs-hw]` to fully verify but can be written
   and reviewed without hardware.
+  - Follow-up (2026-12-15, same session): **language corrected to C.** Initial
+    scaffold was Python; the user clarified the drop-in library must be C.
+    Re-did `src/` as **C core (`src/core/`) + Python analysis (`src/analysis/`)**
+    — see the Step 0 scaffold entry above and `src/README.md`. The throwaway
+    Python `policy.py`/tests were removed; `policy.h`/`policy.c` replace them.
+
+- **2026-12-14** — Created `AGENT.md` and this `TODO.md` on `auto-helm`.
   `auto-helm` currently points at the same commit as `master` (no divergence
   yet). `src/` does not exist yet — Step 0 creates it. Current prior tooling to
   repurpose: `benchmarks/scriptsv4/` (pipeline), `tools/fault_plotsv4/main.py`
