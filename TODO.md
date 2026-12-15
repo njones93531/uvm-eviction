@@ -30,28 +30,51 @@ Stand up the library home and reduce the accreted tech debt that blocks reuse.
 Do the consolidation opportunistically alongside other work; don't fork new
 `*v5` copies.
 
-- [ ] Create the `src/` directory with an initial module layout and a short
+- [x] Create the `src/` directory with an initial module layout and a short
   README describing where library code, config format, and tests live.
+  _(2026-12-15: done — see `src/README.md`, package `src/helm/`, tests `src/tests/`.)_
 - [ ] Make configuration a single source of truth in `src/`; replace the
   hardcoded `ROOT="/uvm-eviction"` (in `benchmarks/scriptsv4/config.py`) with
   repo-relative / env resolution as logic moves into `src/`.
 - [ ] Parameterize the run path: remove the hardcoded edited-filename and exe
   names (`spmm_csr*`) and the `voltron`-specific venv path from
   `auto_run.sbatch`; derive the file to edit and the exe from the benchmark dir.
-- [ ] Inventory the versioned tool families (`fault_plots*`, `syslogger*`,
+- [~] Inventory the versioned tool families (`fault_plots*`, `syslogger*`,
   `scripts*`). Document which is current (`fault_plotsv4`, `sysloggerv2`,
   `scriptsv4`) and mark the rest deprecated; plan which logic to repurpose into
   `src/` rather than making a new version.
-  - Handoff: _(fill in the mapping old->current as you learn it)_
-- [ ] As logic moves into `src/`, split pure functions (classifier, metric math,
+  - Handoff (2026-12-15): present on disk —
+    `tools/fault_plots`, `fault_plotsv2`, `fault_plotsv3`, **`fault_plotsv4`
+    (current)**; `tools/syslogger`, **`sysloggerv2` (current)**;
+    `benchmarks/scripts`, `scriptsv3`, **`scriptsv4` (current)**. The v1..v3
+    copies are superseded; treat them as read-only reference. Repurpose targets:
+    `fault_plotsv4/main.py` → `src/helm/classify.py` (Step 2);
+    `scriptsv4/{auto_logs.py,auto_run.sbatch,apply_strat.sh,config.py}` →
+    `src/` run/glue + config (Steps 0–1). Not yet done: formally marking the old
+    dirs deprecated (e.g. a DEPRECATED note in each) — left for a later step so
+    this commit stays small.
+- [~] As logic moves into `src/`, split pure functions (classifier, metric math,
   policy-string parsing) out of the hardware/SLURM glue so they're importable and
   testable without a GPU.
+  - Handoff (2026-12-15): **policy-string parsing done** → `src/helm/policy.py`
+    (pure, GPU-free; 12 tests in `src/tests/test_policy.py`). Still to pull in:
+    the classifier + metric math from `fault_plotsv4/main.py` (Step 2) and the
+    metric CSV parsing in `tools/fault_plotsv4/parse_metrics_relative.py` /
+    `tools/fault_plotsv3/*`.
 
 ## Step 1 — HELM as a library (the drop-in core)
 
 - [ ] Define the **configuration file schema** in `src/` (per-allocation and
   per-kernel placement; which mode produced it; machine/driver it's valid for).
   One schema, documented. Reuse the existing flag alphabet (`m/h/d/a`).
+  - Note (2026-12-15): the alphabet is bigger than `AGENT.md` §3 states. The
+    runtime `benchmarks/strategied/common/accpol.h` also implements **`s`**
+    (split host/device) and **`x`** (split, no prefetch); both need a runtime
+    split fraction (`-r <perc>`). `apply_strat.sh` injects only `m/d/a/h`.
+    `src/helm/policy.py` already captures this (`CORE_FLAGS={m,h,d,a}`,
+    `SPLIT_FLAGS={s,x}`) — the config schema should build on `helm.policy`
+    rather than re-listing flags. Decide whether the schema stores a `perc` for
+    `s`/`x`.
 - [ ] Allocation wrappers that consult the config at allocation time and fall
   back to a discovery mode when it's absent. Reuse `accpol.h` /
   `setAllocationPolicy` semantics rather than reinventing the placement
@@ -112,7 +135,22 @@ Do the consolidation opportunistically alongside other work; don't fork new
 
 ## Handoff log (most recent first)
 
-- **2026-12-14** — Created `AGENT.md` and this `TODO.md` on `auto-helm`.
+- **2026-12-15** — **Step 0 started: scaffolded `src/`** and landed the first
+  pure module. New: `src/README.md`, package `src/helm/` (`policy.py`), tests
+  `src/tests/test_policy.py` (12 passing, GPU-free; run `python
+  src/tests/test_policy.py` or `python -m pytest src/tests`). Did the
+  reuse-or-replace read-through of `scriptsv4/{config.py,apply_strat.sh,
+  auto_run.sbatch}`, `fault_plotsv4/main.py`, `strategied/common/accpol.h`.
+  Findings recorded above: (1) full flag alphabet is `m/h/d/a/s/x`, not just
+  `m/h/d/a`; (2) versioned-family inventory + repurpose map; (3) hardcoding
+  confirmed. **Next unblocked Step 0 items** (not done this session, kept the
+  commit small): de-hardcode `config.py` — replace `ROOT="/uvm-eviction"` with
+  repo-relative/env resolution, and note `SCRIPTSDIR` still points at
+  `scriptsv3` (stale, likely a bug); and de-hardcode `auto_run.sbatch` — derive
+  the file-to-edit and exe from the benchmark dir instead of pinning
+  `./spmm_csr` / `spmm_csr_explicit.c`, and drop the `voltron`-specific
+  `~/venvs/uvm` path. Both are `[needs-hw]` to fully verify but can be written
+  and reviewed without hardware.
   `auto-helm` currently points at the same commit as `master` (no divergence
   yet). `src/` does not exist yet — Step 0 creates it. Current prior tooling to
   repurpose: `benchmarks/scriptsv4/` (pipeline), `tools/fault_plotsv4/main.py`
