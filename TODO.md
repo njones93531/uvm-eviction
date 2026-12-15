@@ -32,11 +32,8 @@ Do the consolidation opportunistically alongside other work; don't fork new
 
 - [x] Create the `src/` directory with an initial module layout and a short
   README describing where library code, config format, and tests live.
-  _(2026-12-15: done. **Architecture decided with the user: C core + Python
-  analysis.** `src/core/` is the C drop-in library apps link against (built on
-  `accpol.h` semantics); `src/analysis/` is Python offline tooling (classifier,
-  descent) that emits a config the C core reads. The config file is the contract
-  between the halves. See `src/README.md`. First module landed:
+  _(2026-12-15: done. Architecture (C core + Python analysis) is in `AGENT.md`
+  §2.1; layout in `src/README.md`. First module landed:
   `src/core/include/helm/policy.h` + `src/core/src/policy.c` (flag alphabet +
   policy-string validation, pure C, no CUDA) with `src/core/tests/test_policy.c`
   (40 checks). Build/test GPU-free: `make -C src/core test`.)_

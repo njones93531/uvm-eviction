@@ -54,9 +54,18 @@ are expected to yield research results of their own.
 
 ### 2.1 All new code lives in `src/`
 
-We are building a library. Write all new code under **`src/`** at the repo root
-(create it when you start Step 0). That directory is the home for the library,
-its configuration format, the discovery modes, and their tests.
+We are building a library. Write all new code under **`src/`** at the repo root.
+That directory is the home for the library, its configuration format, the
+discovery modes, and their tests.
+
+**Language — a C core plus Python analysis.** `src/core/` is the **C** drop-in
+library applications link against: it applies placement at allocation time (the
+`accpol.h` mechanisms) and reads the placement config. `src/analysis/` is
+**Python** offline tooling (the HELM classifier, the descent search) that
+consumes metrics and *emits a config the C core reads* — it never runs inside
+the target app. The **config file is the contract** between the two halves.
+Keep the pure C logic (policy, config parsing) buildable and testable without
+CUDA; the CUDA-backed placement wrappers stay behind their own build target.
 
 Everything **outside** `src/` — the existing scripts, tools, and benchmark glue
 (`benchmarks/scriptsv4/`, `tools/fault_plotsv4/`, `tools/sysloggerv2/`, etc.) —
@@ -158,14 +167,19 @@ per-app relative-metrics CSV, classifies the app (e.g. streaming), and prints
 
 `default app` → (logging driver) → syslog → `tools/syslogger` captures to file →
 `tools/sys2csv/log2csv.sh` → metrics CSV → `fault_plotsv4/main.py` →
-`Final Strategy` → `apply_strat.sh` → rebuilt `strategied` app → run.
+`Final Strategy` → `apply_strat.sh` → rebuilt `strategied` app → run. The
+runtime placement mechanisms themselves live in
+`benchmarks/strategied/common/accpol.h` (authoritative); `apply_strat.sh` only
+injects calls to them.
 
 ---
 
 ## 4. Repository map
 
 ```
-src/              NEW: the auto-HELM library + config format + discovery modes + tests
+src/              the auto-HELM library
+  core/           C drop-in library: placement (accpol.h mechanisms) + config read/write + tests
+  analysis/       Python offline tooling: classifier, descent -> writes config
 benchmarks/
   default/        unmodified apps (pattern collection)
   strategied/     policy-configurable apps (+ run wrapper, accpol.h)
